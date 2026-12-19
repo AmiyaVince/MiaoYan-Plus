@@ -312,7 +312,17 @@ class SidebarProjectView: NSOutlineView,
             }
 
             if let project = sidebarItem.project {
-                vc.move(notes: notes, project: project)
+                // Notes opened from Finder are copied into a library folder:
+                // their files stay where they are, the folder gets a copy
+                // (with the note's images and files). Library notes move.
+                let opened = notes.filter { $0.project.isExternal }
+                let library = notes.filter { !$0.project.isExternal }
+                if !opened.isEmpty {
+                    vc.copyOpenedNotes(opened, to: project)
+                }
+                if !library.isEmpty {
+                    vc.move(notes: library, project: project)
+                }
             } else if sidebarItem.isTrash() {
                 moveNotesToTrash(notes: notes, vc: vc)
             }
@@ -399,10 +409,10 @@ class SidebarProjectView: NSOutlineView,
             }
 
             if let data = board.data(forType: NSPasteboard.PasteboardType(rawValue: "notesTable")), !data.isEmpty {
-                // Files opened from outside the library cannot be moved in,
-                // so the drop is refused rather than ignored.
+                // A note opened from Finder is copied into the folder, its
+                // file staying where it is, so the drop shows the copy cursor.
                 if AppContext.shared.viewController?.notesTableView.getSelectedNotes()?.contains(where: { $0.project.isExternal }) == true {
-                    return NSDragOperation()
+                    return .copy
                 }
                 return .move
             }

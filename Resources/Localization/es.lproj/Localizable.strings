@@ -406,3 +406,7 @@
 "Keep using this Mac app as-is. Your Markdown files, images and pins stay untouched." = "Sigue usando esta app de Mac tal cual. Tus archivos Markdown, imágenes y notas fijadas siguen intactos.";
 "Open iCloud Drive" = "Abrir iCloud Drive";
 "Open in App Store" = "Abrir en el App Store";
+"Copy to" = "Copiar a";
+"Copied to “%@”" = "Copiado a «%@»";
+"Copied %d notes to “%@”" = "Se copiaron %d notas a «%@»";
+"Could not copy the note" = "No se pudo copiar la nota";

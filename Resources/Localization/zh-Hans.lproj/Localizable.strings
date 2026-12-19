@@ -414,3 +414,7 @@
 "Keep using this Mac app as-is. Your Markdown files, images and pins stay untouched." = "Mac 版无需卸载重装，原有 Markdown 文件、图片与置顶均原封不动。";
 "Open iCloud Drive" = "打开 iCloud 云盘";
 "Open in App Store" = "在 App Store 打开";
+"Copy to" = "拷贝到";
+"Copied to “%@”" = "已拷贝到“%@”";
+"Copied %d notes to “%@”" = "已将 %d 篇笔记拷贝到“%@”";
+"Could not copy the note" = "无法拷贝笔记";

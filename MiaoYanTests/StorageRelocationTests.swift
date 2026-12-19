@@ -731,4 +731,52 @@ final class StorageRelocationTests: XCTestCase {
         XCTAssertNil(storage.folderNeedingAccess(for: plain), "a note with no local images asks nothing")
         XCTAssertNil(storage.folderNeedingAccess(for: inside), "a library note is read through the library's access")
     }
+
+    /// Dragging a note opened from Finder onto a library folder copies it
+    /// in: the original stays where it is, the folder gets "Name Copy" (then
+    /// "Name Copy 2"), and the copy's images come along.
+    @MainActor
+    func testCopyingAnOpenedNoteIntoAFolderLeavesTheOriginalAndBringsItsImages() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("MiaoYanCopyOpened-\(UUID().uuidString)")
+        let rootURL = base.appendingPathComponent("Library", isDirectory: true)
+        let outsideURL = base.appendingPathComponent("Course", isDirectory: true)
+        let folderURL = rootURL.appendingPathComponent("Materials", isDirectory: true)
+        try FileManager.default.createDirectory(at: rootURL, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outsideURL.appendingPathComponent("i"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
+        try "# Materials".write(to: folderURL.appendingPathComponent("note.md"), atomically: true, encoding: .utf8)
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: outsideURL.appendingPathComponent("i/shot.png"))
+        let lessonFile = outsideURL.appendingPathComponent("Lesson.md")
+        try "# Lesson\n\n![shot](/i/shot.png)\n".write(to: lessonFile, atomically: true, encoding: .utf8)
+
+        let storage = Storage(loadsLibrary: false)
+        let root = Project(url: rootURL, isRoot: true, isDefault: true)
+        _ = storage.add(project: root)
+        defer {
+            for project in storage.getProjects().filter({ $0.url.path.hasPrefix(rootURL.path) }) {
+                UserDefaults.standard.removeObject(forKey: project.url.path)
+                storage.removeBy(project: project)
+            }
+            try? FileManager.default.removeItem(at: base)
+        }
+
+        let opened = try XCTUnwrap(storage.openFromFinder(lessonFile))
+        let folder = try XCTUnwrap(storage.subfolders(of: root).first { $0.label == "Materials" })
+
+        let copy = try XCTUnwrap(storage.copyOpenedNote(opened, to: folder))
+
+        XCTAssertEqual(copy.url.lastPathComponent, "Lesson.md")
+        XCTAssertEqual(copy.project, folder)
+        XCTAssertEqual(try String(contentsOf: copy.url, encoding: .utf8), "# Lesson\n\n![shot](/i/shot.png)\n")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: lessonFile.path), "the original stays in its folder")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folderURL.appendingPathComponent("i/shot.png").path), "the image comes along")
+        XCTAssertFalse(storage.openedNotes.contains { $0 === copy })
+        XCTAssertTrue(storage.noteList.contains { $0 === copy }, "the copy is listed in the library")
+
+        let second = try XCTUnwrap(storage.copyOpenedNote(opened, to: folder))
+        XCTAssertEqual(second.url.lastPathComponent, "Lesson Copy.md")
+        let third = try XCTUnwrap(storage.copyOpenedNote(opened, to: folder))
+        XCTAssertEqual(third.url.lastPathComponent, "Lesson Copy 2.md")
+        XCTAssertNotNil(storage.copyOpenedNote(opened, to: root), "a note can go to the library root too")
+    }
 }

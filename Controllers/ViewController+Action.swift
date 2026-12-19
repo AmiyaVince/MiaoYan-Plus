@@ -905,6 +905,15 @@ extension ViewController {
         move(notes: notes, project: project)
     }
 
+    /// The "Copy to" item of a note opened from Finder.
+    @objc func copyOpenedNoteTo(_ sender: NSMenuItem) {
+        guard let project = sender.representedObject as? Project,
+            let notes = notesTableView.getSelectedNotes()
+        else { return }
+
+        copyOpenedNotes(notes.filter { $0.project.isExternal }, to: project)
+    }
+
     public func move(notes: [Note], project: Project) {
         let selectedRow = notesTableView.selectedRowIndexes.min()
         var movedAny = false
@@ -941,6 +950,38 @@ extension ViewController {
         if movedAny {
             editArea.clear()
         }
+    }
+
+    // MARK: - Copying Opened Notes Into the Library
+
+    /// Copies notes opened from Finder (the sidebar's Opened list) into a
+    /// library folder. The original stays where it is; the copy brings the
+    /// note's images and files along, and its links follow them.
+    @discardableResult
+    func copyOpenedNotes(_ notes: [Note], to project: Project) -> [Note] {
+        guard !project.isTrash, !project.isExternal else { return [] }
+        var copies: [Note] = []
+        var failed = 0
+
+        for note in notes where note.project.isExternal {
+            if let copy = storage.copyOpenedNote(note, to: project) {
+                copies.append(copy)
+            } else {
+                failed += 1
+            }
+        }
+
+        if copies.count == 1 {
+            toast(message: String(format: I18n.str("Copied to \u{201C}%@\u{201D}"), project.label), style: .success)
+        } else if copies.count > 1 {
+            toast(
+                message: String(format: I18n.str("Copied %d notes to \u{201C}%@\u{201D}"), copies.count, project.label),
+                style: .success)
+        }
+        if failed > 0 {
+            toast(message: I18n.str("Could not copy the note"), style: .failure)
+        }
+        return copies
     }
 
     func createNote(name: String = "", content: String = "", type: NoteType? = nil, project: Project? = nil, load: Bool = false) {
@@ -1309,6 +1350,11 @@ extension ViewController {
             noteMenu.removeItem(prevMenu)
         }
 
+        let copyTitle = I18n.str("Copy to")
+        if let prevMenu = noteMenu.item(withTitle: copyTitle) {
+            noteMenu.removeItem(prevMenu)
+        }
+
         let historyTitle = I18n.str("Version History")
         if let prevHistory = noteMenu.item(withTitle: historyTitle) {
             noteMenu.removeItem(prevHistory)
@@ -1338,8 +1384,25 @@ extension ViewController {
             noteMenu.addItem(historyItem)
         }
 
-        // A file opened from outside the library stays in its own folder.
-        guard !note.project.isExternal else { return }
+        // A file opened from outside the library stays in its own folder: it
+        // can be copied into a library folder, not moved out of its own.
+        if note.project.isExternal {
+            let copyMenuItem = NSMenuItem()
+            copyMenuItem.title = copyTitle
+            copyMenuItem.setIdentifier("noteMenu.copyTo")
+            if #available(macOS 11.0, *),
+                let image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: copyMenuItem.title)
+            {
+                image.isTemplate = true
+                copyMenuItem.image = image
+            }
+            let copyMenu = NSMenu()
+            copyMenu.autoenablesItems = false
+            copyMenu.delegate = OpenedNoteCopyMenuFiller.shared
+            noteMenu.addItem(copyMenuItem)
+            noteMenu.setSubmenu(copyMenu, for: copyMenuItem)
+            return
+        }
         noteMenu.addItem(moveMenuItem)
         let moveMenu = NSMenu()
 
@@ -1822,6 +1885,27 @@ final class MoveMenuFiller: NSObject, NSMenuDelegate {
         }
         items += destinations.folders.map { item($0.project, depth: $0.depth) }
         return items
+    }
+}
+
+/// Fills the "Copy to" submenu of a note opened from Finder with the
+/// library's folders, the way `MoveMenuFiller` fills the Move submenu for a
+/// library note. The note's file stays where it is; the folder gets a copy.
+@MainActor
+final class OpenedNoteCopyMenuFiller: NSObject, NSMenuDelegate {
+    static let shared = OpenedNoteCopyMenuFiller()
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        for item in menu.items where item.tag == MoveMenuFiller.itemTag {
+            menu.removeItem(item)
+        }
+        guard let vc = ViewController.shared(), let notes = vc.notesTableView.getSelectedNotes(), !notes.isEmpty else { return }
+        for item in MoveMenuFiller.items(
+            for: notes, destinations: Sidebar().moveDestinations(), target: vc,
+            action: #selector(ViewController.copyOpenedNoteTo(_:)))
+        {
+            menu.addItem(item)
+        }
     }
 }
 
