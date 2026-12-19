@@ -379,6 +379,7 @@ final class PreviewPatchTests: XCTestCase {
 
     /// The reading line is kept per note path, so two notes do not share a
     /// place and a note never read has none.
+    @MainActor
     func testReadingPositionIsKeptPerNotePath() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("MiaoYanReading-\(UUID().uuidString)")
         let first = folder.appendingPathComponent("A.md")
