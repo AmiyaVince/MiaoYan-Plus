@@ -1,0 +1,61 @@
+name: Build App
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build MiaoYan-Plus app
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache SPM packages
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/SourcePackages
+          key: spm-${{ runner.os }}-${{ hashFiles('MiaoYan.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+          restore-keys: |
+            spm-${{ runner.os }}-
+
+      - name: Build the app (Release)
+        run: |
+          set -o pipefail
+          cmd=(
+            xcodebuild
+            -project MiaoYan.xcodeproj
+            -scheme MiaoYan
+            -configuration Release
+            -destination 'platform=macOS'
+            -derivedDataPath "$RUNNER_TEMP/DerivedData"
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages"
+            CODE_SIGNING_ALLOWED=NO
+            build
+          )
+          if command -v xcbeautify >/dev/null 2>&1; then
+            "${cmd[@]}" | xcbeautify --renderer github-actions
+          else
+            "${cmd[@]}"
+          fi
+
+      - name: Sign ad hoc and zip
+        run: |
+          APP="$RUNNER_TEMP/DerivedData/Build/Products/Release/MiaoYan.app"
+          test -d "$APP"
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict "$APP"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "$RUNNER_TEMP/MiaoYan-Plus.zip"
+          ls -lh "$RUNNER_TEMP/MiaoYan-Plus.zip"
+
+      - name: Upload the app
+        uses: actions/upload-artifact@v4
+        with:
+          name: MiaoYan-Plus-Release
+          path: ${{ runner.temp }}/MiaoYan-Plus.zip
+          if-no-files-found: error
