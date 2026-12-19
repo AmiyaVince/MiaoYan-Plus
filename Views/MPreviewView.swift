@@ -45,6 +45,11 @@ class MPreviewView: WKWebView, WKUIDelegate {
     /// The 1-based body line currently at the top of the standalone preview,
     /// reported by `scrollSyncScript` so Handoff advertises reading progress.
     private(set) var currentPreviewLine = 1
+    /// The source line the reader stopped at in the standalone preview, from
+    /// the scroll the page last reported (fractional inside a block). Stored
+    /// per note when the page switches away or the app quits, so the note
+    /// opens at that line again instead of at the top.
+    private var readingLine: CGFloat = 1
     /// Whether this preview is currently rendered as the right pane of
     /// MiaoYan's split editor. Tracked locally so we can re-apply the
     /// `body.miaoyan-split-mode` class on every webView(_:didFinish:),
@@ -626,6 +631,12 @@ class MPreviewView: WKWebView, WKUIDelegate {
             updateContent(note: pending, preserveScroll: false)
         }
 
+        // Open at the line the reader stopped at last time. Queued before
+        // the callbacks below (an editor position coming into preview, a
+        // search hit, the split editor's sync): those scroll somewhere more
+        // specific, and their scripts run after this one.
+        restoreReadingPosition()
+
         // Drain any post-ready callbacks queued by enablePreview etc.
         let callbacks = postReadyCallbacks
         postReadyCallbacks.removeAll()
@@ -633,6 +644,36 @@ class MPreviewView: WKWebView, WKUIDelegate {
             cb()
         }
         drainNoteShownCallbacks()
+    }
+
+    /// Whether this pane keeps a reading position of its own: the standalone
+    /// preview does, the split editor follows its editor and a slide deck
+    /// has slides rather than a scroll.
+    private var remembersReadingPosition: Bool {
+        !splitChromeEnabled && !pageIsSlides && !UserDefaultsManagement.magicPPT
+    }
+
+    /// Stores where the reader stopped in the note on screen, so the note
+    /// opens at that line next time.
+    func persistReadingPosition() {
+        guard remembersReadingPosition, let current = note else { return }
+        UserDefaultsManagement.setReadingPosition(readingLine, for: current.url)
+    }
+
+    /// The line to open `note` at: its saved reading position, when it has
+    /// one worth restoring. Nil for a note never read, which starts at the top.
+    private func savedReadingLine(for note: Note) -> CGFloat? {
+        guard remembersReadingPosition, let line = UserDefaultsManagement.readingPosition(for: note.url), line > 1 else {
+            return nil
+        }
+        return line
+    }
+
+    /// Scrolls the fresh page to the line the note was left at, when it has one.
+    private func restoreReadingPosition() {
+        guard let current = note, let line = savedReadingLine(for: current) else { return }
+        readingLine = line
+        scrollToLine(line)
     }
 
     /// Runs the closure once the preview DOM is ready. If we are already
@@ -685,6 +726,7 @@ class MPreviewView: WKWebView, WKUIDelegate {
     }
 
     func recordPreviewScroll(line: CGFloat) {
+        readingLine = max(1, line)
         let wholeLine = max(1, Int(line))
         let changed = wholeLine != currentPreviewLine
         currentPreviewLine = wholeLine
@@ -770,6 +812,7 @@ class MPreviewView: WKWebView, WKUIDelegate {
     }
 
     func resetPreviewStateForReuse() {
+        persistReadingPosition()
         pauseAllMedia()
         // lastAutoFocusedSearch stays: coming back to preview on the same
         // note and search keeps the reading place instead of jumping to the
@@ -1030,6 +1073,7 @@ class MPreviewView: WKWebView, WKUIDelegate {
         }
     }
     public func load(note: Note, force: Bool = false, completion: (() -> Void)? = nil) {
+        persistReadingPosition()
         self.loadCompletion = completion
         loadingNote = note
         // Mark the template-load window. updateContent will defer until this
@@ -1147,10 +1191,23 @@ class MPreviewView: WKWebView, WKUIDelegate {
 
     /// The script that shows `html` in the page already on screen. The first-run
     /// TOC badge is fixed on the body, so it goes with the note it pointed at,
-    /// or it stayed over a note that has no TOC.
-    static func showNoteScript(html: String) -> String {
-        "(document.getElementById('toc-red-dot-hint') || {remove() {}}).remove(); "
-            + "window.MiaoYanCommon && typeof MiaoYanCommon.showNote === 'function' ? MiaoYanCommon.showNote(\(HtmlManager.jsStringLiteral(html))) : false"
+    /// or it stayed over a note that has no TOC. When `scrollLine` is given
+    /// the page also lands on that source line in the same script turn
+    /// `showNote` paints the note, so its scroll to the top is not reported as
+    /// the reader's place on the way.
+    static func showNoteScript(html: String, scrollLine: CGFloat? = nil) -> String {
+        let restore =
+            scrollLine.flatMap {
+                $0.isFinite ? "if (shown && window.__miaoyanSync) { window.__miaoyanSync.scrollToLine(\(Double($0))); }" : nil
+            } ?? ""
+        return """
+                (document.getElementById('toc-red-dot-hint') || {remove() {}}).remove();
+                (function() {
+                    var shown = window.MiaoYanCommon && typeof MiaoYanCommon.showNote === 'function' ? MiaoYanCommon.showNote(\(HtmlManager.jsStringLiteral(html))) : false;
+                    \(restore)
+                    return shown;
+                })();
+            """
     }
 
     /// Opens `note` in the page already on screen (common.js `showNote`)
@@ -1159,6 +1216,7 @@ class MPreviewView: WKWebView, WKUIDelegate {
     /// moving through notes in preview has no blank frame in between. Falls
     /// back to a full load when the page cannot take it.
     public func showNoteInPlace(_ note: Note, completion: (() -> Void)? = nil) {
+        persistReadingPosition()
         deferQueuedImageProbes(movingTo: note)
         loadEpoch &+= 1
         let epoch = loadEpoch
@@ -1180,12 +1238,14 @@ class MPreviewView: WKWebView, WKUIDelegate {
                 self.load(note: note, force: true, completion: completion)
                 return
             }
-            let script = Self.showNoteScript(html: html)
+            let restoreLine = self.savedReadingLine(for: note)
+            let script = Self.showNoteScript(html: html, scrollLine: restoreLine)
             let shown = (try? await self.evaluateJavaScript(script)) as? Bool == true
             guard epoch == self.loadEpoch else { return }
             self.inPlaceNote = nil
             if shown {
                 self.note = note
+                self.readingLine = restoreLine ?? 1
                 completion?()
                 self.drainNoteShownCallbacks()
             } else {

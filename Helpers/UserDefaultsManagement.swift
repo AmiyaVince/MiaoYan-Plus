@@ -148,6 +148,7 @@ public enum UserDefaultsManagement {
         static let EditorLineBreak = "editorLineBreak"
         static let ButtonShow = "buttonShow"
         static let NotesTableScrollPosition = "notesTableScrollPosition"
+        static let ReadingPosition = "readingPositionByNote"
         static let AlwaysOnTop = "alwaysOnTop"
         static let HasShownImagePreviewTip = "hasShownImagePreviewTip"
         static let SplitViewMode = "splitViewMode"
@@ -1164,5 +1165,22 @@ public enum UserDefaultsManagement {
             stored[key] = Double(value)
         }
         UserDefaults.standard.set(stored, forKey: Constants.NotesTableScrollPosition)
+    }
+
+    /// The source line a note's preview was left at, keyed by the note's
+    /// path: switching back to the note, or opening the app again, starts the
+    /// preview there instead of at the top. Nil when the note was never read.
+    static func readingPosition(for noteURL: URL) -> CGFloat? {
+        guard let stored = UserDefaults.standard.dictionary(forKey: Constants.ReadingPosition) as? [String: Double] else {
+            return nil
+        }
+        return stored[noteURL.standardizedFileURL.path].map { CGFloat($0) }
+    }
+
+    static func setReadingPosition(_ line: CGFloat, for noteURL: URL) {
+        guard line.isFinite else { return }
+        var stored = UserDefaults.standard.dictionary(forKey: Constants.ReadingPosition) as? [String: Double] ?? [:]
+        stored[noteURL.standardizedFileURL.path] = Double(line)
+        UserDefaults.standard.set(stored, forKey: Constants.ReadingPosition)
     }
 }

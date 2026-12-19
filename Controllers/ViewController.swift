@@ -738,6 +738,7 @@ class ViewController:
         }
 
         notesTableView.saveScrollPosition()
+        editArea.markdownView?.persistReadingPosition()
     }
 
     private func ensureInitialProjectSelection() {

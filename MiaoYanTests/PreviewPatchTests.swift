@@ -364,6 +364,35 @@ final class PreviewPatchTests: XCTestCase {
         XCTAssertEqual(left as? Bool, false)
     }
 
+    /// A note with a saved reading line opens there: the scroll runs in the
+    /// same script turn `showNote` shows the note, so switching notes comes
+    /// back to the line the reader left instead of the top.
+    @MainActor
+    func testShowNoteScriptScrollsToTheSavedReadingLine() {
+        let saved = MPreviewView.showNoteScript(html: "<p>x</p>", scrollLine: 41.5)
+        XCTAssertTrue(saved.contains("MiaoYanCommon.showNote("), saved)
+        XCTAssertTrue(saved.contains("if (shown && window.__miaoyanSync) { window.__miaoyanSync.scrollToLine(41.5); }"), saved)
+
+        XCTAssertFalse(MPreviewView.showNoteScript(html: "<p>x</p>").contains("scrollToLine"))
+        XCTAssertFalse(MPreviewView.showNoteScript(html: "<p>x</p>", scrollLine: .nan).contains("scrollToLine"))
+    }
+
+    /// The reading line is kept per note path, so two notes do not share a
+    /// place and a note never read has none.
+    func testReadingPositionIsKeptPerNotePath() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("MiaoYanReading-\(UUID().uuidString)")
+        let first = folder.appendingPathComponent("A.md")
+        let second = folder.appendingPathComponent("B.md")
+        XCTAssertNil(UserDefaultsManagement.readingPosition(for: first))
+
+        UserDefaultsManagement.setReadingPosition(41.5, for: first)
+        XCTAssertEqual(UserDefaultsManagement.readingPosition(for: first), 41.5)
+        XCTAssertNil(UserDefaultsManagement.readingPosition(for: second), "another note has no reading line yet")
+
+        UserDefaultsManagement.setReadingPosition(7, for: first)
+        XCTAssertEqual(UserDefaultsManagement.readingPosition(for: first), 7)
+    }
+
     /// `\( \)` and `\[ \]` are math in a note with no `$` math, so such a note
     /// has no `$`; the live update still has to initialize KaTeX for it.
     func testBracketMathCountsAsMathOnALiveUpdate() {
